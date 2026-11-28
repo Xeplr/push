@@ -112,5 +112,8 @@ module.exports = {
   // The pieces, to wire by hand.
   createStore: createStore,
   createSender: createSender,
-  createRouter: createRouter
+  createRouter: createRouter,
+  // The four routes' `apis` rows and role mappings, for the app's auth
+  // database: list it in XEPLR_AUTH_MIGRATIONS (names assume /api/push).
+  authMigrationsDir: path.join(__dirname, 'migrations-auth')
 };

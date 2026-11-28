@@ -45,6 +45,7 @@ browser (ui-account)                     the app's API (@xeplr/push)            
 | `send(target, message, opts?)` | To every device of `target`, `{ userIds?, emails? }`, or `{ everyone: true }` for every device switched on (news everyone follows, such as a new order), each device once. `message`: `{ title, body?, url?, tag? }`. `opts.except: { userIds?, emails? }` never sends to these (whoever did it). `opts.ttl` in seconds. Resolves `{ devices, sent, removed, failed, skipped? }`. It never throws for a device; one bad device never stops the others. It throws only for a message without a title. |
 | `payloadOf`, `subscriptionOf` | Pure: what a message becomes (trimmed, kept short); a browser's `PushSubscription.toJSON()` checked, or null. |
 | `createStore`, `createSender`, `createRouter` | The pieces, to wire by hand or test with fakes. |
+| `authMigrationsDir` | Absolute path of `migrations-auth/` — the routes' `apis` rows and role mappings, for the app's `XEPLR_AUTH_MIGRATIONS`. See [Who may call them](#who-may-call-them--migrations-auth). |
 
 **A message** is at most 120 characters of title and 300 of body. `url` is a path **inside the app** (`/orders/abc`): a full URL to another site is replaced by `/`, so a tap can never open somewhere else. `tag` makes a new notification replace the last one with the same tag (one task's alerts stack as one).
 
@@ -59,7 +60,25 @@ Relative to where `router()` is mounted. Answers use xeplr's `{ code, message, d
 | `POST /subscribe` `{ subscription }` | Switch this device on. A device is one row: switched on again by someone else, it becomes theirs. 400 for something that is not a subscription; 409 when the server has no keys. |
 | `POST /unsubscribe` `{ endpoint }` | Switch it off. ui-account calls it on sign-out too, so a shared phone stops getting the last person's notifications. |
 
-Each route the app mounts needs its `apis` row in the app's `migrations-auth/`, like any other route.
+### Who may call them — `migrations-auth/`
+
+The package ships the four routes' `apis` rows and role mappings in `migrations-auth/0001_push_access.sql`. It never runs them itself: the app lists the directory in **`XEPLR_AUTH_MIGRATIONS`**, so its auth database knows the routes exist (workspace rule: every route gets a migration entry).
+
+```js
+// the app's auth start-up, beside its own migrations-auth directory
+process.env.XEPLR_AUTH_MIGRATIONS = [path.join(__dirname, 'migrations-auth'), require('@xeplr/push').authMigrationsDir].join(',')
+```
+
+or, in `.env`, the absolute path of `node_modules/@xeplr/push/migrations-auth` after the app's own directory.
+
+| route | group | roles |
+|---|---|---|
+| `GET /api/push/key`, `GET /api/push/device` | `push:view` | Super Admin, CompanyAdmin, Creator, Viewer |
+| `POST /api/push/subscribe`, `POST /api/push/unsubscribe` | `push:device` | Super Admin, CompanyAdmin, Creator, Viewer |
+
+**Everyone signed in**, because every route acts only on the caller's own device (`userOf(req)`). Super Admin and CompanyAdmin are created if missing; Creator and Viewer are mapped only where the app has them. An app with roles of its own maps them in its own migration. The names assume the router is mounted at **`/api/push`**; an app mounting it elsewhere writes its own copy with its own paths. Inserts are idempotent (`WHERE NOT EXISTS` on name + group, and on each mapping).
+
+**Sending has no route** — `push.send()` is called from the app's code or `@xeplr/actions`. An app that exposes sending as a route registers it in its own `migrations-auth/` under `push:send`, mapped to Super Admin and CompanyAdmin only.
 
 ## The table
 
@@ -73,4 +92,4 @@ npx xeplr-push keys     # prints the three lines for the .env
 
 ## Tests
 
-`npm test`: payloads and subscriptions, sending (each device once, the person who did it left out, a gone device removed, a failure logged while the rest still go, no keys means nothing sent), and the routes against a real Express app.
+`npm test`: the access catalog (every route the router serves is listed — with `PUSH_TEST_PG='{"host":…,"user":…,"password":…}'` it also runs on a scratch Postgres: one row per route, every signed-in role mapped once, re-running changes nothing), payloads and subscriptions, sending (each device once, the person who did it left out, a gone device removed, a failure logged while the rest still go, no keys means nothing sent), and the routes against a real Express app.
