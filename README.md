@@ -6,6 +6,7 @@
 var push = require('@xeplr/push')
 
 await push.init({ knex })                                              // its table, in the app's own database
+app.use(mtMiddleware())                                                // @xeplr/db: the request's company/workspace
 app.use('/api/push', gate, push.router({ userOf: (req) => req.user })) // behind the app's sign-in
 await push.send({ emails: ['neha@example.com'] }, { title: 'Overdue: Pack the frame', body: '#GA1023', url: '/orders/abc' })
 ```
@@ -20,6 +21,7 @@ browser (ui-account)                     the app's API (@xeplr/push)            
  a tap opens message.url in the app
 ```
 
+- **Every send stays inside one company.** A device belongs to the company (and workspace) it was switched on in; `everyone` is everyone in the **caller's** company, and a person is their devices **in that company**. See [Companies](#companies--a-device-belongs-to-the-company-it-was-switched-on-in).
 - **Who gets what is the app's choice.** This package only delivers. It never decides that an event is worth a buzz.
 - A device the push service reports gone (404 or 410: switched off in the phone's settings, the app removed, the subscription expired) is **removed** and never tried again.
 - A message waits **a day** for a phone that is off (`TTL_SECONDS`), then is dropped.
@@ -33,6 +35,8 @@ browser (ui-account)                     the app's API (@xeplr/push)            
 | `PUSH_VAPID_SUBJECT` | `mailto:you@domain` or `https://domain`. The push services contact it about problems. Anything else is refused at `init`. |
 | `XEPLR_PUSH_MIGRATIONS` | Optional: the app's own migration directories for the push table, comma separated. They run after the package's own. |
 
+Nothing to set for companies: they come from the work's tenant context (`@xeplr/db`, below).
+
 **Without the keys, push is off, not broken.** `send()` sends nothing and says why (`skipped`), `/key` answers `enabled: false`, and ui-account's switch does not offer itself. `requiredEnv` lists the three, for an app that wants a missing one to fail at start.
 
 ## API
@@ -41,8 +45,8 @@ browser (ui-account)                     the app's API (@xeplr/push)            
 |---|---|
 | `init({ knex, vapid?, webPush?, log?, migrate? })` | The keys (from `vapid` or the env), and the `push_subscriptions` table in the app's database: migrations ledger `xeplr_push_migrations`. Safe at every start. `knex` may be the instance or a function returning it. Resolves `{ enabled, migrations }`. |
 | `enabled()`, `publicKey()` | Whether keys are set; the public key the browser subscribes with. |
-| `router({ userOf, express? })` | The routes below. `userOf(req)` returns the signed-in person, `{ id, email? }`, or null. Mount it behind the app's sign-in. |
-| `send(target, message, opts?)` | To every device of `target`, `{ userIds?, emails? }`, or `{ everyone: true }` for every device switched on (news everyone follows, such as a new order), each device once. `message`: `{ title, body?, url?, tag? }`. `opts.except: { userIds?, emails? }` never sends to these (whoever did it). `opts.ttl` in seconds. Resolves `{ devices, sent, removed, failed, skipped? }`. It never throws for a device; one bad device never stops the others. It throws only for a message without a title. |
+| `router({ userOf, tenantOf?, express? })` | The routes below. `userOf(req)` returns the signed-in person, `{ id, email? }`, or null. Mount it behind the app's sign-in **and after `mtMiddleware()`**. `tenantOf(req)` → `{ mtId1?, mtId2? }` replaces `@xeplr/db`'s context, for an app that keeps its tenant elsewhere — never from the request body. |
+| `send(target, message, opts?)` | Inside the caller's company: to every device of `target`, `{ userIds?, emails? }` (their devices in this company, any workspace), or `{ everyone: true }` for every device switched on in this company — and in this workspace when the context has one (news everyone there follows, such as a new order), each device once. `opts.tenant: { mtId1, mtId2? }` names the company for work with no context (server code only). `message`: `{ title, body?, url?, tag? }`. `opts.except: { userIds?, emails? }` never sends to these (whoever did it). `opts.ttl` in seconds. Resolves `{ devices, sent, removed, failed, skipped? }`. It never throws for a device; one bad device never stops the others. It throws only for a message without a title. |
 | `payloadOf`, `subscriptionOf` | Pure: what a message becomes (trimmed, kept short); a browser's `PushSubscription.toJSON()` checked, or null. |
 | `createStore`, `createSender`, `createRouter` | The pieces, to wire by hand or test with fakes. |
 | `authMigrationsDir` | Absolute path of `migrations-auth/` — the routes' `apis` rows and role mappings, for the app's `XEPLR_AUTH_MIGRATIONS`. See [Who may call them](#who-may-call-them--migrations-auth). |
@@ -56,9 +60,9 @@ Relative to where `router()` is mounted. Answers use xeplr's `{ code, message, d
 | route | does |
 |---|---|
 | `GET /key` | `{ enabled, publicKey }` |
-| `GET /device?endpoint=` | `{ on }`: whether this device is switched on, for this person |
-| `POST /subscribe` `{ subscription }` | Switch this device on. A device is one row: switched on again by someone else, it becomes theirs. 400 for something that is not a subscription; 409 when the server has no keys. |
-| `POST /unsubscribe` `{ endpoint }` | Switch it off. ui-account calls it on sign-out too, so a shared phone stops getting the last person's notifications. |
+| `GET /device?endpoint=` | `{ on }`: whether this device is switched on, for this person, **in this company and workspace** |
+| `POST /subscribe` `{ subscription }` | Switch this device on **in the request's company and workspace**. One row per device and company: the same phone on in two companies is two rows. Switched on by someone else, the device becomes theirs and leaves the last person in every company. 400 for something that is not a subscription; 409 when the server has no keys. |
+| `POST /unsubscribe` `{ endpoint }` | Switch it off, in every company (the browser drops the endpoint itself). ui-account calls it on sign-out too, so a shared phone stops getting the last person's notifications. |
 
 ### Who may call them — `migrations-auth/`
 
@@ -80,9 +84,25 @@ or, in `.env`, the absolute path of `node_modules/@xeplr/push/migrations-auth` a
 
 **Sending has no route** — `push.send()` is called from the app's code or `@xeplr/actions`. An app that exposes sending as a route registers it in its own `migrations-auth/` under `push:send`, mapped to Super Admin and CompanyAdmin only.
 
+## Companies — a device belongs to the company it was switched on in
+
+A multi-company app keeps every company's people in one database, so a device list without companies made `send({ everyone: true })` reach **every device of every company**. Since 1.1.0 each row carries the company (`mtId1`) and workspace (`mtId2`) it was switched on in, and every send is made inside one:
+
+| send | reaches |
+|---|---|
+| `{ everyone: true }` from company A | every device switched on in A — and only workspace W's when the context has W. **Never another company's**, never one whose company is unknown. |
+| `{ userIds / emails }` from company A | those people's devices switched on in A, any workspace. Their devices in B are not touched. |
+| anything with no company (an app with no tenants) | devices switched on with no company — and, for a person, their devices from before 1.1.0 |
+
+**Where the company comes from:** `@xeplr/db`'s `getMtContext()` — `mtMiddleware()` sets it from the request's `x-company-id` / `x-workspace-id` headers (whatever `registerMTs()` named), and workflows and jobs run inside it. It is never read from a request body. `@xeplr/db` is an **optional peer dependency**: it must be the host's own copy, because the context lives in that module instance; an app without it is an app without tenants. `router({ tenantOf })` and `send(..., { tenant })` name it by hand.
+
+**Devices switched on before 1.1.0** keep `mtId1 = NULL`, "company unknown" — it cannot be worked out, since one person may be in several companies. They get no `everyone` news and no send made inside a company; the switch shows them **off**, and one tap switches them on again with the company recorded (the unknown row is replaced). Nothing is deleted by the migration (`migrations/0002_push_subscriptions_tenant.js`).
+
+The table carries no `applicationId`: it lives in the app's own database, which is already the boundary.
+
 ## The table
 
-`push_subscriptions`, in the app's database: `id`, `userId`, `email` (lowercased; an app may know a person by email rather than account id), `endpoint` (unique), `p256dh`, `auth`, `userAgent`, `createdAt`, `lastSentAt`.
+`push_subscriptions`, in the app's database: `id`, `userId`, `email` (lowercased; an app may know a person by email rather than account id), `endpoint`, `mtId1`, `mtId2` (`''` = no company, `NULL` = from before 1.1.0; unique with `endpoint`), `p256dh`, `auth`, `userAgent`, `createdAt`, `lastSentAt`.
 
 ## Commands
 
@@ -92,4 +112,4 @@ npx xeplr-push keys     # prints the three lines for the .env
 
 ## Tests
 
-`npm test`: the access catalog (every route the router serves is listed — with `PUSH_TEST_PG='{"host":…,"user":…,"password":…}'` it also runs on a scratch Postgres: one row per route, every signed-in role mapped once, re-running changes nothing), payloads and subscriptions, sending (each device once, the person who did it left out, a gone device removed, a failure logged while the rest still go, no keys means nothing sent), and the routes against a real Express app.
+`npm test`: the access catalog (every route the router serves is listed — with `PUSH_TEST_PG='{"host":…,"user":…,"password":…}'` it also runs on a scratch Postgres: one row per route, every signed-in role mapped once, re-running changes nothing), payloads and subscriptions, sending (each device once, the person who did it left out, a gone device removed, a failure logged while the rest still go, no keys means nothing sent), and the routes against a real Express app. `test/tenant.test.js` (with `PUSH_TEST_PG`): both migrations on a scratch Postgres, a pre-1.1.0 row, the routes behind `@xeplr/db`'s `mtMiddleware()`, and `push.send` inside the tenant context — `everyone` from company A never reaches B's devices nor the unknown one, a person's send stays inside the company, a phone in two companies is two rows, and the migration goes down and up again.

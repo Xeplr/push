@@ -6,6 +6,11 @@
 //   app.use('/api/push', gate, push.router({ userOf: (req) => req.user }))
 //   await push.send({ emails: ['neha@x.com'] }, { title: 'Overdue: Pack the frame', body: '#GA1023', url: '/orders/abc' })
 //
+// Every device belongs to the company (and workspace) it was switched on in,
+// and every send stays inside the caller's: `everyone` is everyone in this
+// company, a person is their devices in this company. The company is the
+// work's tenant context (@xeplr/db's getMtContext(), set by mtMiddleware()).
+//
 // The browser side — the "Notifications on this device" switch and the
 // service worker that shows them — is @xeplr/ui-account's.
 //
@@ -88,11 +93,13 @@ function publicKey() {
 
 /**
  * The routes a device is switched on and off with (see lib/router.js).
- * @param {{ userOf: (req) => ({ id, email? })|null, express?: object }} options  userOf: the signed-in person
+ * A device is switched on in the request's company/workspace: @xeplr/db's
+ * tenant context by default (mount mtMiddleware() first), or `tenantOf(req)`.
+ * @param {{ userOf: (req) => ({ id, email? })|null, tenantOf?: (req) => ({ mtId1?, mtId2? }), express?: object }} options  userOf: the signed-in person
  */
 function router(options) {
   if (!options || typeof options.userOf !== 'function') throw new Error('@xeplr/push: router({ userOf }) — how to read the signed-in person off a request');
-  return createRouter({ store: store, publicKey: publicKey, userOf: options.userOf, express: options.express || require('express') });
+  return createRouter({ store: store, publicKey: publicKey, userOf: options.userOf, tenantOf: options.tenantOf, express: options.express || require('express') });
 }
 
 /** The environment it reads, for an app's env.required.js — only when push should be on. */
