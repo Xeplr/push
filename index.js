@@ -110,6 +110,9 @@ module.exports = {
   enabled: enabled,
   publicKey: publicKey,
   router: router,
+  // What router() serves, by group: mount the two together and
+  // @xeplr/base-apis registers each route with the app's auth (lib/catalog.js).
+  catalog: require('./lib/catalog'),
   send: sender.send,
   requiredEnv: requiredEnv,
   TTL_SECONDS: TTL_SECONDS,

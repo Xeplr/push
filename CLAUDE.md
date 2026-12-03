@@ -11,6 +11,7 @@ Used by `@xeplr/actions`. The browser switch + service worker live in `@xeplr/ui
 - `lib/store.js` → `createStore(knexOf)` — `save(user, sub, ua, tenant)`, `remove` (all tenants), `removeEndpoint`, `sent`, `has(user, endpoint, tenant)`, `devicesOf({ userIds, emails, everyone }, tenant)`
 - `lib/sender.js` → `createSender(deps).send(target, message, { except, ttl, tenant })`, `TTL_SECONDS` (1 day); `deps.tenantOf` defaults to `contextTenant`
 - `lib/router.js` → `createRouter()` — `GET /key`, `GET /device`, `POST /subscribe`, `POST /unsubscribe`; `answer()` builds `{ code, message, dataArray }`
+- `lib/catalog.js` — every route `createRouter` serves, relative to the mount, with its group (`push:view`, `push:device`); exported as `catalog`; the host mounts `{ router, catalog }` on base-apis 3.3 `createApp` and each route is registered with its auth under the host's prefix. Under `/api/push` the names equal the `migrations-auth/` rows
 - `migrations/0001_push_subscriptions.js` — knex JS migration (ledger table `xeplr_push_migrations`)
 - `migrations/0002_push_subscriptions_tenant.js` — `mtId1`, `mtId2`; unique `(endpoint, mtId1, mtId2)`; old rows stay NULL ("company unknown")
 - `migrations-auth/0001_push_access.sql` — the four routes' `apis` rows (`push:view`, `push:device`, names under `/api/push`) mapped to Super Admin, CompanyAdmin, Creator, Viewer; exported as `authMigrationsDir`; the app lists it in `XEPLR_AUTH_MIGRATIONS`
@@ -26,7 +27,7 @@ Used by `@xeplr/actions`. The browser switch + service worker live in `@xeplr/ui
 - Who a send reaches → `lib/store.js → devicesOf()` (tenant filter) and the filter in `lib/sender.js → send()`
 - Where the company comes from → `lib/tenant.js → contextTenant()`, `router({ tenantOf })`, `send(…, { tenant })`
 - Retry / removal policy → `lib/sender.js → send()` catch block
-- New route → `lib/router.js → createRouter()` + a `migrations-auth/` row (and README → Routes); `test/authMigrations.test.js` fails when the catalog and the router differ
+- New route → `lib/router.js → createRouter()` + its line in `lib/catalog.js` + a `migrations-auth/` row (and README → Routes); `test/catalog.test.js` and `test/authMigrations.test.js` fail when either differs from the router
 - Table columns → a NEW file in `migrations/` (never edit `0001`)
 - Key handling / subject rule → `index.js → vapidFrom()`, `init()`
 
@@ -41,4 +42,4 @@ Used by `@xeplr/actions`. The browser switch + service worker live in `@xeplr/ui
 - `url` in a payload is always an in-app path; anything else becomes `/`.
 
 ## Test
-- `npm test` (`node --test test/*.test.js`) — `tenant.test.js` needs `PUSH_TEST_PG` (real Postgres: both migrations, a legacy row, routes behind `mtMiddleware()`, sends across two companies, down/up); the rest need no env or DB: `payload.test.js` (pure), `router.test.js` (real Express, in-memory store), `sender.test.js` (stubbed `webPush` and store), `authMigrations.test.js` (catalog = router's routes; with `PUSH_TEST_PG` runs the SQL twice on a scratch Postgres). The knex store and migrations are covered only by `tenant.test.js` (skipped without `PUSH_TEST_PG`).
+- `npm test` (`node --test test/*.test.js`) — `tenant.test.js` needs `PUSH_TEST_PG` (real Postgres: both migrations, a legacy row, routes behind `mtMiddleware()`, sends across two companies, down/up); the rest need no env or DB: `payload.test.js` (pure), `router.test.js` (real Express, in-memory store), `sender.test.js` (stubbed `webPush` and store), `catalog.test.js` (`lib/catalog.js` = the real router via devDep `@xeplr/auth` `catalogCheck` — given an `express.Router()`, since it reads `app.router`, which Express 4 throws on; names under `/api/push` = the SQL rows), `authMigrations.test.js` (catalog = router's routes; with `PUSH_TEST_PG` runs the SQL twice on a scratch Postgres). The knex store and migrations are covered only by `tenant.test.js` (skipped without `PUSH_TEST_PG`).

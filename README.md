@@ -46,6 +46,7 @@ Nothing to set for companies: they come from the work's tenant context (`@xeplr/
 | `init({ knex, vapid?, webPush?, log?, migrate? })` | The keys (from `vapid` or the env), and the `push_subscriptions` table in the app's database: migrations ledger `xeplr_push_migrations`. Safe at every start. `knex` may be the instance or a function returning it. Resolves `{ enabled, migrations }`. |
 | `enabled()`, `publicKey()` | Whether keys are set; the public key the browser subscribes with. |
 | `router({ userOf, tenantOf?, express? })` | The routes below. `userOf(req)` returns the signed-in person, `{ id, email? }`, or null. Mount it behind the app's sign-in **and after `mtMiddleware()`**. `tenantOf(req)` → `{ mtId1?, mtId2? }` replaces `@xeplr/db`'s context, for an app that keeps its tenant elsewhere — never from the request body. |
+| `catalog` | What `router()` serves, by group — mount the two together (see [Every route is registered](#every-route-is-registered)). |
 | `send(target, message, opts?)` | Inside the caller's company: to every device of `target`, `{ userIds?, emails? }` (their devices in this company, any workspace), or `{ everyone: true }` for every device switched on in this company — and in this workspace when the context has one (news everyone there follows, such as a new order), each device once. `opts.tenant: { mtId1, mtId2? }` names the company for work with no context (server code only). `message`: `{ title, body?, url?, tag? }`. `opts.except: { userIds?, emails? }` never sends to these (whoever did it). `opts.ttl` in seconds. Resolves `{ devices, sent, removed, failed, skipped? }`. It never throws for a device; one bad device never stops the others. It throws only for a message without a title. |
 | `payloadOf`, `subscriptionOf` | Pure: what a message becomes (trimmed, kept short); a browser's `PushSubscription.toJSON()` checked, or null. |
 | `createStore`, `createSender`, `createRouter` | The pieces, to wire by hand or test with fakes. |
@@ -63,6 +64,21 @@ Relative to where `router()` is mounted. Answers use xeplr's `{ code, message, d
 | `GET /device?endpoint=` | `{ on }`: whether this device is switched on, for this person, **in this company and workspace** |
 | `POST /subscribe` `{ subscription }` | Switch this device on **in the request's company and workspace**. One row per device and company: the same phone on in two companies is two rows. Switched on by someone else, the device becomes theirs and leaves the last person in every company. 400 for something that is not a subscription; 409 when the server has no keys. |
 | `POST /unsubscribe` `{ endpoint }` | Switch it off, in every company (the browser drops the endpoint itself). ui-account calls it on sign-out too, so a shared phone stops getting the last person's notifications. |
+
+### Every route is registered
+
+`push.catalog` lists every route `router()` serves, with its group, relative to the mount. Mount the two together with `@xeplr/base-apis` 3.3 and each route is registered with **your** auth at startup, with your prefix in front, mapped to Super Admin only:
+
+```js
+createApp(port, 'my-app', { routes: { '/api/push': { router: push.router({ userOf: (req) => req.user }), catalog: push.catalog } } })
+```
+
+| group | routes |
+|---|---|
+| `push:view` | `GET /key`, `GET /device` |
+| `push:device` | `POST /subscribe`, `POST /unsubscribe` |
+
+Under `/api/push` the names come out identical to the rows `migrations-auth/` ships (`GET /api/push/key`, …), so nothing is added twice and those rows' grants to every signed-in role stand. Mounted anywhere else, the rows are registered under that prefix; **grant both groups to every signed-in role** in your own `migrations-auth/` (by group name) or on the Access Matrix — until then only Super Admin may switch a device on. `test/catalog.test.js` lists the real router and fails when a route is missing from the catalog, the catalog names one that does not exist, or the names under `/api/push` differ from the shipped rows.
 
 ### Who may call them — `migrations-auth/`
 
@@ -112,4 +128,4 @@ npx xeplr-push keys     # prints the three lines for the .env
 
 ## Tests
 
-`npm test`: the access catalog (every route the router serves is listed — with `PUSH_TEST_PG='{"host":…,"user":…,"password":…}'` it also runs on a scratch Postgres: one row per route, every signed-in role mapped once, re-running changes nothing), payloads and subscriptions, sending (each device once, the person who did it left out, a gone device removed, a failure logged while the rest still go, no keys means nothing sent), and the routes against a real Express app. `test/tenant.test.js` (with `PUSH_TEST_PG`): both migrations on a scratch Postgres, a pre-1.1.0 row, the routes behind `@xeplr/db`'s `mtMiddleware()`, and `push.send` inside the tenant context — `everyone` from company A never reaches B's devices nor the unknown one, a person's send stays inside the company, a phone in two companies is two rows, and the migration goes down and up again.
+`npm test`: the route catalog (`lib/catalog.js` equals what the real router serves, listed with `@xeplr/auth`'s `catalogCheck`; under `/api/push` its names and groups equal the shipped rows), the access catalog (every route the router serves is listed — with `PUSH_TEST_PG='{"host":…,"user":…,"password":…}'` it also runs on a scratch Postgres: one row per route, every signed-in role mapped once, re-running changes nothing), payloads and subscriptions, sending (each device once, the person who did it left out, a gone device removed, a failure logged while the rest still go, no keys means nothing sent), and the routes against a real Express app. `test/tenant.test.js` (with `PUSH_TEST_PG`): both migrations on a scratch Postgres, a pre-1.1.0 row, the routes behind `@xeplr/db`'s `mtMiddleware()`, and `push.send` inside the tenant context — `everyone` from company A never reaches B's devices nor the unknown one, a person's send stays inside the company, a phone in two companies is two rows, and the migration goes down and up again.
